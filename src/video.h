@@ -6,7 +6,11 @@
 
 // standard includes
 #include <chrono>
+#include <cstddef>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 // local includes
 #include "input.h"
@@ -39,6 +43,7 @@ namespace video {
     int dynamicRange;  ///< Encoding color depth: 0 = 8-bit, 1 = 10-bit.
     int chromaSamplingType;  ///< Chroma sampling type: 0 = 4:2:0, 1 = 4:4:4.
     int enableIntraRefresh;  ///< Intra refresh setting: 0 = disabled, 1 = enabled.
+    std::string app_output_name {};  ///< Capture display override inherited from the running application.
   };
 
   namespace amf {
@@ -706,13 +711,22 @@ namespace video {
   );
 
   /**
+   * @brief Resolve a backend display name or Linux/BSD zero-based monitor number.
+   * @param names Displays enumerated by the capture backend.
+   * @param selector Mapped display name or monitor number.
+   * @return Index of the selected display, or no value if it is unavailable.
+   */
+  std::optional<std::size_t> find_display_index(const std::vector<std::string> &names, std::string_view selector);
+
+  /**
    * @brief Validate encoder before it is used.
    *
    * @param encoder Encoder configuration or encoder instance.
    * @param expect_failure Expect failure.
+   * @param app_output_name Optional application capture display override.
    * @return True when encoder validation matches `expect_failure`.
    */
-  bool validate_encoder(encoder_t &encoder, bool expect_failure);
+  bool validate_encoder(encoder_t &encoder, bool expect_failure, const std::string &app_output_name = {});
 
   /**
    * @brief Probe encoders and select the preferred encoder.
@@ -720,10 +734,11 @@ namespace video {
    * ensure the best encoder is selected. Encoder availability can change
    * at runtime due to all sorts of things from driver updates to eGPUs.
    *
+   * @param app_output_name Optional application capture display override.
    * @warning This is only safe to call when there is no client actively streaming.
    * @return 0 when a usable encoder is selected; nonzero when probing fails.
    */
-  int probe_encoders();
+  int probe_encoders(const std::string &app_output_name = {});
 
   // Several NTSC standard refresh rates are hardcoded here, because their
   // true rate requires a denominator of 1001. ffmpeg's av_d2q() would assume it could

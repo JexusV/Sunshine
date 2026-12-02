@@ -19,6 +19,14 @@ and applications to Sunshine.
 | Application Name | @code{}Desktop@endcode     |
 | Image            | @code{}desktop.png@endcode |
 
+To show each monitor as a separate desktop in Moonlight, create two applications with different names,
+such as `Desktop 1` and `Desktop 2`. Leave **Command** empty for both. In **Capture display**, enter the
+display ID for each monitor. On Linux, monitor numbers start at `0`, so the first two are `0` and `1`.
+See [output_name](configuration.md#output_name) for the display IDs supported by your capture backend.
+
+The corresponding field in `apps.json` is `"output-name"`. Omitting it or leaving it empty uses the global
+display setting. Quit the active desktop in Moonlight before launching the other one.
+
 ### Steam Big Picture
 
 > [!NOTE]

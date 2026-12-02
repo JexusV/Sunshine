@@ -71,6 +71,11 @@ TEST_P(ParseDeviceId, IntegrationTest) {
 
   const auto result {display_device::parse_configuration(video_config, {})};
   EXPECT_EQ(std::get<display_device::SingleDisplayConfiguration>(result).m_device_id, expected_value);
+
+  rtsp_stream::launch_session_t session {};
+  session.app_output_name = "application-display";
+  const auto profile_result {display_device::parse_configuration(video_config, session)};
+  EXPECT_EQ(std::get<display_device::SingleDisplayConfiguration>(profile_result).m_device_id, session.app_output_name);
 }
 
 using ParseConfigOption = DisplayDeviceConfigTest<std::pair<config_option_e, std::optional<device_prep_t>>>;

@@ -540,6 +540,9 @@ namespace platf {
         height = crt_info->height;
         offset_x = crt_info->x;
         offset_y = crt_info->y;
+      } else if (!config.app_output_name.empty()) {
+        BOOST_LOG(error) << "Requested application display [" << display_name << "] is disconnected";
+        return -1;
       } else {
         BOOST_LOG(warning) << "Couldn't get info for requested display ["sv << display_name << "], defaulting to recording entire virtual desktop"sv;
         width = xattr.width;

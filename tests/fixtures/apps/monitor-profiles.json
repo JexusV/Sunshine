@@ -1,0 +1,9 @@
+{
+  "env": {},
+  "apps": [
+    { "name": "First desktop", "output-name": 0 },
+    { "name": "Second desktop", "output-name": "1" },
+    { "name": "Named desktop", "output-name": "DP-2" },
+    { "name": "Legacy desktop" }
+  ]
+}

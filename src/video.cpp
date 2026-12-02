@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <charconv>
 #include <list>
 #include <thread>
 #include <utility>
@@ -1495,16 +1496,38 @@ namespace video {
     }
   }
 
+  std::optional<std::size_t> find_display_index(const std::vector<std::string> &names, std::string_view selector) {
+    if (selector.empty()) {
+      return std::nullopt;
+    }
+    const auto it = std::ranges::find(names, selector);
+    if (it != names.end()) {
+      return static_cast<std::size_t>(it - names.begin());
+    }
+#if defined(__linux__) || defined(__FreeBSD__)
+    // Linux capture backends can enumerate connector names while reporting numeric indices in the log.
+    std::size_t index {};
+    const auto end = selector.data() + selector.size();
+    const auto [ptr, error] = std::from_chars(selector.data(), end, index);
+    if (error == std::errc {} && ptr == end && index < names.size()) {
+      return index;
+    }
+#endif
+    return std::nullopt;
+  }
+
   /**
    * @brief Update the list of display names before or during a stream.
    * @details This will attempt to keep `current_display_index` pointing at the same display.
    * @param dev_type The encoder device type used for display lookup.
    * @param display_names The list of display names to repopulate.
    * @param current_display_index The current display index or -1 if not yet known.
+   * @param app_output_name Optional application capture display override.
+   * @return False when the requested application display is unavailable.
    */
-  void refresh_displays(platf::mem_type_e dev_type, std::vector<std::string> &display_names, int &current_display_index) {
+  bool refresh_displays(platf::mem_type_e dev_type, std::vector<std::string> &display_names, int &current_display_index, const std::string &app_output_name) {
     // It is possible that the output name may be empty even if it wasn't before (device disconnected) or vice-versa
-    const auto output_name {display_device::map_output_name(config::video.output_name)};
+    const auto output_name {display_device::map_output_name(app_output_name.empty() ? config::video.output_name : app_output_name)};
     std::string current_display_name;
 
     // If we have a current display index, let's start with that
@@ -1517,10 +1540,14 @@ namespace video {
     display_names = platf::display_names(dev_type);
 
     // If we now have no displays, let's put the old display array back and fail
+    if (display_names.empty() && !app_output_name.empty()) {
+      BOOST_LOG(error) << "Application display [" << app_output_name << "] is unavailable";
+      return false;
+    }
     if (display_names.empty() && !old_display_names.empty()) {
       BOOST_LOG(error) << "No displays were found after reenumeration!"sv;
       display_names = std::move(old_display_names);
-      return;
+      return true;
     } else if (display_names.empty()) {
       display_names.emplace_back(output_name);
     }
@@ -1533,20 +1560,22 @@ namespace video {
       for (int x = 0; x < display_names.size(); ++x) {
         if (display_names[x] == current_display_name) {
           current_display_index = x;
-          return;
+          return true;
         }
       }
 
-      // The old display was removed, so we'll start back at the first display again
+      // A profile must not silently switch to a different display after a disconnect.
       BOOST_LOG(warning) << "Previous active display ["sv << current_display_name << "] is no longer present"sv;
-    } else {
-      for (int x = 0; x < display_names.size(); ++x) {
-        if (display_names[x] == output_name) {
-          current_display_index = x;
-          return;
-        }
-      }
+    } else if (const auto index = find_display_index(display_names, output_name)) {
+      current_display_index = static_cast<int>(*index);
+      return true;
     }
+
+    if (!app_output_name.empty()) {
+      BOOST_LOG(error) << "Application display [" << app_output_name << "] is unavailable";
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -1590,7 +1619,10 @@ namespace video {
     // get the most up-to-date list available monitors
     std::vector<std::string> display_names;
     int display_p = -1;
-    refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
+    const auto app_output_name = capture_ctxs.front().config.app_output_name;
+    if (!refresh_displays(encoder.platform_formats->dev_type, display_names, display_p, app_output_name)) {
+      return;
+    }
     auto disp = platf::display(encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
     if (!disp) {
       return;
@@ -1779,7 +1811,9 @@ namespace video {
               disp.reset();
 
               // Refresh display names since a display removal might have caused the reinitialization
-              refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
+              if (!refresh_displays(encoder.platform_formats->dev_type, display_names, display_p, app_output_name)) {
+                return;
+              }
 
               // Process any pending display switch with the new list of displays
               if (switch_display_event->peek()) {
@@ -2705,7 +2739,9 @@ namespace video {
 
     while (encode_session_ctx_queue.running()) {
       // Refresh display names since a display removal might have caused the reinitialization
-      refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
+      if (!refresh_displays(encoder.platform_formats->dev_type, display_names, display_p, synced_session_ctxs.front()->config.app_output_name)) {
+        return encode_e::error;
+      }
 
       // Process any pending display switch with the new list of displays
       if (switch_display_event->peek()) {
@@ -3065,8 +3101,17 @@ namespace video {
   /**
    * @brief Validate encoder before it is used.
    */
-  bool validate_encoder(encoder_t &encoder, bool expect_failure) {
-    const auto output_name {display_device::map_output_name(config::video.output_name)};
+  bool validate_encoder(encoder_t &encoder, bool expect_failure, const std::string &app_output_name) {
+    auto output_name {display_device::map_output_name(app_output_name.empty() ? config::video.output_name : app_output_name)};
+    if (!app_output_name.empty()) {
+      const auto displays = platf::display_names(encoder.platform_formats->dev_type);
+      const auto index = find_display_index(displays, output_name);
+      if (!index) {
+        BOOST_LOG(error) << "Application display [" << app_output_name << "] is unavailable for encoder [" << encoder.name << ']';
+        return false;
+      }
+      output_name = displays[*index];
+    }
     std::shared_ptr<platf::display_t> disp;
 
     BOOST_LOG(info) << "Trying encoder ["sv << encoder.name << ']';
@@ -3082,8 +3127,8 @@ namespace video {
     encoder.av1.capabilities.set();
 
     // First, test encoder viability
-    config_t config_max_ref_frames {1920, 1080, 60, 6000, 1000, 1, 1, 1, 0, 0, 0, 0};
-    config_t config_autoselect {1920, 1080, 60, 6000, 1000, 1, 0, 1, 0, 0, 0, 0};
+    config_t config_max_ref_frames {1920, 1080, 60, 6000, 1000, 1, 1, 1, 0, 0, 0, 0, app_output_name};
+    config_t config_autoselect {1920, 1080, 60, 6000, 1000, 1, 0, 1, 0, 0, 0, 0, app_output_name};
 
     // If the encoder isn't supported at all (not even H.264), bail early
     reset_display(disp, encoder.platform_formats->dev_type, output_name, config_autoselect);
@@ -3177,7 +3222,7 @@ namespace video {
     // Test HDR and YUV444 support
     {
       auto test_yuv444 = [&](auto &flag_map, auto video_format) {
-        const config_t config = {1920, 1080, 60, 6000, 1000, 1, 0, 1, video_format, 0, 1, 0};
+        const config_t config = {1920, 1080, 60, 6000, 1000, 1, 0, 1, video_format, 0, 1, 0, app_output_name};
 
         reset_display(disp, encoder.platform_formats->dev_type, output_name, config);
         if (!disp) {
@@ -3197,7 +3242,7 @@ namespace video {
       };
 
       auto test_yuv420_hdr = [&](auto &flag_map, auto video_format) {
-        const config_t config = {1920, 1080, 60, 6000, 1000, 1, 0, 3, video_format, 1, 0, 0};
+        const config_t config = {1920, 1080, 60, 6000, 1000, 1, 0, 3, video_format, 1, 0, 0, app_output_name};
 
         reset_display(disp, encoder.platform_formats->dev_type, output_name, config);
         if (!disp) {
@@ -3217,7 +3262,7 @@ namespace video {
       };
 
       auto test_yuv444_hdr = [&](auto &flag_map, auto video_format) {
-        const config_t config = {1920, 1080, 60, 6000, 1000, 1, 0, 3, video_format, 1, 1, 0};
+        const config_t config = {1920, 1080, 60, 6000, 1000, 1, 0, 3, video_format, 1, 1, 0, app_output_name};
 
         reset_display(disp, encoder.platform_formats->dev_type, output_name, config);
         if (!disp) {
@@ -3263,7 +3308,7 @@ namespace video {
     return true;
   }
 
-  int probe_encoders() {
+  int probe_encoders(const std::string &app_output_name) {
     if (!allow_encoder_probing()) {
       // Error already logged
       return -1;
@@ -3272,7 +3317,8 @@ namespace video {
     auto encoder_list = encoders;
 
     // If we already have a good encoder, check to see if another probe is required
-    if (chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) && !platf::needs_encoder_reenumeration()) {
+    static std::string last_app_output_name;
+    if (chosen_encoder && app_output_name == last_app_output_name && !(chosen_encoder->flags & ALWAYS_REPROBE) && !platf::needs_encoder_reenumeration()) {
       return 0;
     }
 
@@ -3324,7 +3370,7 @@ namespace video {
 
         if (encoder->name == config::video.encoder) {
           // Remove the encoder from the list entirely if it fails validation
-          if (!validate_encoder(*encoder, previous_encoder && previous_encoder != encoder)) {
+          if (!validate_encoder(*encoder, previous_encoder && previous_encoder != encoder, app_output_name)) {
             pos = encoder_list.erase(pos);
             break;
           }
@@ -3353,7 +3399,7 @@ namespace video {
         auto encoder = *pos;
 
         // Remove the encoder from the list entirely if it fails validation
-        if (!validate_encoder(*encoder, previous_encoder && previous_encoder != encoder)) {
+        if (!validate_encoder(*encoder, previous_encoder && previous_encoder != encoder, app_output_name)) {
           pos = encoder_list.erase(pos);
           continue;
         }
@@ -3400,7 +3446,7 @@ namespace video {
         // If we've used a previous encoder and it's not this one, we expect this encoder to
         // fail to validate. It will use a slightly different order of checks to more quickly
         // eliminate failing encoders.
-        if (!validate_encoder(*encoder, previous_encoder && previous_encoder != encoder)) {
+        if (!validate_encoder(*encoder, previous_encoder && previous_encoder != encoder, app_output_name)) {
           pos = encoder_list.erase(pos);
           continue;
         }
@@ -3415,9 +3461,8 @@ namespace video {
     }
 
     if (chosen_encoder == nullptr) {
-      const auto output_name {display_device::map_output_name(config::video.output_name)};
       BOOST_LOG(fatal) << "Unable to find display or encoder during startup."sv;
-      if (!config::video.adapter_name.empty() || !output_name.empty()) {
+      if (!config::video.adapter_name.empty() || !config::video.output_name.empty() || !app_output_name.empty()) {
         BOOST_LOG(fatal) << "Please ensure your manually chosen GPU and monitor are connected and powered on."sv;
       } else {
         BOOST_LOG(fatal) << "Please check that a display is connected and powered on."sv;
@@ -3425,6 +3470,7 @@ namespace video {
       return -1;
     }
 
+    last_app_output_name = app_output_name;
     BOOST_LOG(info);
     BOOST_LOG(info) << "// Ignore any errors mentioned above, they are not relevant. //"sv;
     BOOST_LOG(info);

@@ -130,6 +130,15 @@
               <input type="text" class="form-control" id="appName" aria-describedby="appNameHelp" v-model="editForm.name" />
               <div id="appNameHelp" class="form-text">{{ $t('apps.app_name_desc') }}</div>
             </div>
+            <div class="mb-3">
+              <label for="appCaptureDisplay" class="form-label">{{ $t('apps.capture_display') }}</label>
+              <input type="text" class="form-control monospace" id="appCaptureDisplay" aria-describedby="appCaptureDisplayHelp"
+                v-model.trim="editForm['output-name']" />
+              <div id="appCaptureDisplayHelp" class="form-text">
+                {{ $t('apps.capture_display_desc') }}
+                <span v-if="platform === 'linux' || platform === 'freebsd'">{{ $t('apps.capture_display_number_hint') }}</span>
+              </div>
+            </div>
             <!-- output -->
             <div class="mb-3">
               <label for="appOutput" class="form-label">{{ $t('apps.output_name') }}</label>
@@ -988,7 +997,12 @@
         });
       },
       save() {
-        this.editForm["image-path"] = this.editForm["image-path"].toString().replace(/"/g, '');
+        if (this.editForm["image-path"]) {
+          this.editForm["image-path"] = this.editForm["image-path"].toString().replace(/"/g, '');
+        }
+        if (this.editForm["output-name"] === "") {
+          delete this.editForm["output-name"];
+        }
         apiFetch("./api/apps", {
           method: "POST",
           headers: {

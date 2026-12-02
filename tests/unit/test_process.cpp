@@ -14,6 +14,20 @@
 
 namespace fs = std::filesystem;
 
+TEST(ProcessAppTest, LoadsMonitorProfilesAndLegacyApps) {
+  const auto file = fs::path(SUNSHINE_SOURCE_DIR) / "tests" / "fixtures" / "apps" / "monitor-profiles.json";
+  const auto result = proc::parse(file.string());
+  ASSERT_TRUE(result.has_value());
+  const auto &apps = result->get_apps();
+  ASSERT_EQ(apps.size(), 4u);
+  EXPECT_EQ(apps[0].output_name, "0");
+  EXPECT_EQ(apps[1].output_name, "1");
+  EXPECT_EQ(apps[2].output_name, "DP-2");
+  EXPECT_TRUE(apps[3].output_name.empty());
+  EXPECT_EQ(result->find_app(std::stoi(apps[1].id)), &apps[1]);
+  EXPECT_EQ(result->find_app(0), nullptr);
+}
+
 class ProcessPNGTest: public BaseTest {
 protected:
   void SetUp() override {

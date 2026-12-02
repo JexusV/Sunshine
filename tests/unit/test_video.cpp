@@ -26,6 +26,19 @@ extern "C" {
 
 using namespace std::literals;
 
+TEST(VideoDisplayTest, ResolvesProfileDisplayFromCaptureBackendList) {
+  const std::vector<std::string> names {"DP-2", "HDMI-2"};
+  EXPECT_EQ(video::find_display_index(names, "HDMI-2"), 1u);
+  EXPECT_EQ(video::find_display_index({"7", "0"}, "0"), 1u);  // A native display ID takes precedence.
+#if defined(__linux__) || defined(__FreeBSD__)
+  EXPECT_EQ(video::find_display_index(names, "0"), 0u);
+  EXPECT_EQ(video::find_display_index(names, "1"), 1u);
+#endif
+  for (const auto invalid : {"", "2", "-1", "1a", "99999999999999999999999999999", "disconnected"}) {
+    EXPECT_FALSE(video::find_display_index(names, invalid).has_value());
+  }
+}
+
 struct EncoderTest: PlatformTestSuite, testing::WithParamInterface<video::encoder_t *> {
   void SetUp() override {
     BaseTest::SetUp();

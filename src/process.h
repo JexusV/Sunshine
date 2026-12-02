@@ -75,6 +75,7 @@ namespace proc {
     std::string cmd;  ///< Command line used to launch the application.
     std::string working_dir;  ///< Working dir.
     std::string output;  ///< Captured output from the launched process.
+    std::string output_name;  ///< Optional capture display override for this application.
     std::string image_path;  ///< Image path.
     std::string id;  ///< Stable identifier for the configured application.
     bool elevated;  ///< Whether the process should be launched elevated.
@@ -150,6 +151,12 @@ namespace proc {
      * @brief Terminate the launched application process.
      */
     void terminate();
+    /**
+     * @brief Find an application by its GameStream identifier.
+     * @param app_id Application to look up.
+     * @return Application context, or nullptr if the ID is unknown.
+     */
+    const ctx_t *find_app(int app_id) const;
 
   private:
     int _app_id;

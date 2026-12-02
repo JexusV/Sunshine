@@ -5,6 +5,7 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -153,17 +154,14 @@ namespace proc {
     // Ensure starting from a clean slate
     terminate();
 
-    auto iter = std::find_if(_apps.begin(), _apps.end(), [&app_id](const auto app) {
-      return app.id == std::to_string(app_id);
-    });
-
-    if (iter == _apps.end()) {
+    const auto *app = find_app(app_id);
+    if (!app) {
       BOOST_LOG(error) << "Couldn't find app with ID ["sv << app_id << ']';
       return 404;
     }
 
     _app_id = app_id;
-    _app = *iter;
+    _app = *app;
     _app_prep_begin = std::begin(_app.prep_cmds);
     _app_prep_it = _app_prep_begin;
 
@@ -382,12 +380,17 @@ namespace proc {
   // Returns default image if image configuration is not set.
   // Returns http content-type header compatible image type.
   std::string proc_t::get_app_image(int app_id) {
-    auto iter = std::find_if(_apps.begin(), _apps.end(), [&app_id](const auto app) {
-      return app.id == std::to_string(app_id);
-    });
-    auto app_image_path = iter == _apps.end() ? std::string() : iter->image_path;
+    const auto *app = find_app(app_id);
+    return validate_app_image_path(app ? app->image_path : std::string {});
+  }
 
-    return validate_app_image_path(app_image_path);
+  const ctx_t *proc_t::find_app(int app_id) const {
+    // Resume using the profile captured at launch.
+    if (app_id > 0 && app_id == _app_id) {
+      return &_app;
+    }
+    const auto it = std::ranges::find(_apps, std::to_string(app_id), &ctx_t::id);
+    return it == _apps.end() ? nullptr : &*it;
   }
 
   std::string proc_t::get_last_run_app_name() {
@@ -688,6 +691,7 @@ namespace proc {
         auto prep_nodes_opt = app_node.get_child_optional("prep-cmd"s);
         auto detached_nodes_opt = app_node.get_child_optional("detached"s);
         auto exclude_global_prep = app_node.get_optional<bool>("exclude-global-prep-cmd"s);
+        ctx.output_name = parse_env_val(this_env, app_node.get<std::string>("output-name"s, ""));
         auto output = app_node.get_optional<std::string>("output"s);
         auto name = parse_env_val(this_env, app_node.get<std::string>("name"s));
         auto cmd = app_node.get_optional<std::string>("cmd"s);
